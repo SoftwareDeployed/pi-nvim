@@ -9,6 +9,7 @@ vim.opt.runtimepath:prepend(vim.env.PI_NVIM_PLUGIN)
 vim.filetype.add({ extension = { re = 'reason', rei = 'reason', ml = 'ocaml', mli = 'ocaml' },
   filename = { dune = 'dune', ['dune-project'] = 'dune', ['dune-workspace'] = 'dune' } })
 vim.g.mapleader = ' '
+dofile(vim.fs.joinpath(vim.fs.dirname(debug.getinfo(1, 'S').source:sub(2)), 'pi-actions.lua'))
 vim.opt.number = true
 vim.opt.cursorline = true
 vim.opt.signcolumn = 'yes'

@@ -2,8 +2,13 @@
 set -euo pipefail
 self=$(readlink -f "$0")
 repo=$(dirname "$(dirname "$self")")
-base=$HOME/.local/share/pi-nvim
-name=${PI_NVIM_SESSION:-pi-nvim}
+base=${PI_NVIM_BASE:-$HOME/.local/share/pi-nvim}
+# Don't attach a Paseo terminal to another terminal's cwd and activity hooks.
+name=pi-nvim
+if [[ ${PASEO_TERMINAL_ID:-} =~ ^[a-zA-Z0-9_-]+$ ]]; then
+    name+="-$PASEO_TERMINAL_ID"
+fi
+name=${PI_NVIM_SESSION:-$name}
 [[ $name =~ ^[a-zA-Z0-9_-]+$ && $name != pi-hx ]] || exit 2
 export PATH="$base/nvim-linux-x86_64/bin:$base/lsp/node_modules/.bin:$HOME/.local/share/pi-helix/bin:$HOME/.local/bin:$PATH"
 export NVIM_APPNAME=pi-nvim PI_NVIM_PLUGIN="$base/plugin" PI_IDE_LOCK_DIR="$base/locks/$name"
@@ -18,21 +23,23 @@ case ${1:-start} in
       export PATH="$base/tools:$PATH" OPAMROOT="$base/opam" OPAMSWITCH=pi OPAMROOTISOK=1
       eval "$(opam env --switch=pi --set-switch --shell=bash)"
     fi
-    exec "$base/nvim-linux-x86_64/bin/nvim" -u "$repo/nvim/init.lua" "$@" ;;
+    exec nvim -u "$repo/nvim/init.lua" "$@" ;;
   pi)
     shift
     # Keep normal Pi discovery, including the user's subagents and MCP servers.
     if [[ -n ${TMUX:-} ]]; then export PI_TERMINAL_MUX=tmux; fi
-    exec pi "$@" ;;
+    exec "${PI_NVIM_CLI:-pi}" "$@" ;;
   start|--detached)
+    mode=${1:-start}
+    if (( $# )); then shift; fi
     if ! "${mux[@]}" has-session -t '=dev' 2>/dev/null; then
       "${mux[@]}" new-session -d -x 180 -y 48 -s dev -n development -c "$PWD" bash "$self" editor
-      "${mux[@]}" split-window -h -l 45% -t dev:0 -c "$PWD" bash "$self" pi
-      "${mux[@]}" select-pane -t dev:0.0
+      "${mux[@]}" split-window -h -l 45% -t dev:0 -c "$PWD" bash "$self" pi "$@"
+      "${mux[@]}" select-pane -t dev:0.1
     fi
     "${mux[@]}" source-file "$repo/nvim/tmux.conf"
-    [[ ${1:-} == --detached ]] && exit 0
+    [[ $mode == --detached ]] && exit 0
     unset TMUX
     exec "${mux[@]}" attach-session -t dev ;;
-  *) echo 'Usage: pi-nvim [--detached | editor [files...] | pi [options...]]' >&2; exit 2 ;;
+  *) echo 'Usage: pi-nvim [start [prompt] | --detached | editor [files...] | pi [options...]]' >&2; exit 2 ;;
 esac
