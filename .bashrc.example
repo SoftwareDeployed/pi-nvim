@@ -1,0 +1,32 @@
+# Add this line to ~/.bashrc, adjusting the checkout path as needed:
+#   source "$HOME/projects/pi-nvim/.bashrc.example"
+# Then open a new terminal or run: source ~/.bashrc
+# Requires pi and tmux on PATH, the pi-nvim editor profile installed,
+# and @ldelossa/pi-ide enabled in your regular Pi configuration.
+
+if [[ $- == *i* ]]; then
+    # Find bin/pi-nvim relative to this file, without requiring a symlink.
+    _pi_nvim_bin=$(dirname -- "${BASH_SOURCE[0]}")/bin
+    _pi_nvim_bin=$(cd -- "$_pi_nvim_bin" && pwd -P)
+    if [[ -x $_pi_nvim_bin/pi-nvim && :$PATH: != *":$_pi_nvim_bin:"* ]]; then
+        export PATH="$_pi_nvim_bin:$PATH"
+    fi
+    unset _pi_nvim_bin
+
+    if ! command -v nvim >/dev/null; then
+        export PATH="$PATH:$HOME/.local/share/pi-nvim/nvim-linux-x86_64/bin"
+    fi
+
+    # Bare pi opens the workspace. Use `command pi` to bypass the wrapper.
+    pi() {
+        if [[ -n ${TMUX:-} ]]; then
+            # Interactive subagents use the current tmux server. Don't nest tmux.
+            PI_TERMINAL_MUX=tmux command pi "$@"
+        elif [[ $# == 0 && -t 0 && -t 1 ]]; then
+            command pi-nvim
+        else
+            # Preserve normal CLI arguments and piped input/output.
+            command pi "$@"
+        fi
+    }
+fi
