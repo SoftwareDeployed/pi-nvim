@@ -23,7 +23,7 @@ case ${1:-start} in
     shift
     # Keep normal Pi discovery, including the user's subagents and MCP servers.
     if [[ -n ${TMUX:-} ]]; then export PI_TERMINAL_MUX=tmux; fi
-    exec pi -e "$repo/node_modules/@ldelossa/pi-ide/index.ts" "$@" ;;
+    exec pi "$@" ;;
   start|--detached)
     if ! "${mux[@]}" has-session -t '=dev' 2>/dev/null; then
       "${mux[@]}" new-session -d -x 180 -y 48 -s dev -n development -c "$PWD" bash "$self" editor
