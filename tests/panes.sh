@@ -22,21 +22,35 @@ t source-file "$PWD/nvim/tmux.conf"
 t list-keys -T root M-a | grep -q 'swap'
 t list-keys -T root M-w | grep -q 'select-pane'
 first=$(worker)
+[[ $(field "$first" pane_left) == $(field %1 pane_left) && $(field "$first" pane_width) == 81 ]]
+[[ $(field %0 pane_height) == 47 ]]
 second=$(worker)
 third=$(worker)
 for pane in "$first" "$second" "$third"; do
   [[ $(field "$pane" @pi_role) == worker ]]
   [[ $(t display -p -t "$pane" "$(t show-options -gv pane-border-format)") == *"SUBAGENT $pane"* ]]
-  (( $(field "$pane" pane_top) > $(field %0 pane_top) ))
-  [[ $(field "$pane" pane_width) == 32 ]]
+  (( $(field "$pane" pane_top) > $(field %1 pane_bottom) ))
+  (( $(field "$pane" pane_left) >= $(field %1 pane_left) ))
+  (( $(field "$pane" pane_width) >= 26 && $(field "$pane" pane_width) <= 27 ))
 done
-[[ $(field %1 pane_height) == 47 && $(field %1 pane_width) == 81 ]]
+[[ $(field %0 pane_height) == 47 && $(field %0 pane_width) == 98 ]]
+[[ $(field %1 pane_height) == 28 && $(field %1 pane_width) == 81 ]]
 t select-pane -t "$second"
 swap
 [[ $(field "$second" pane_width) == 81 && $(field "$second" @pi_role) == worker ]]
-[[ $(field %1 pane_width) == 32 && $(field %1 @pi_role) == main ]]
+[[ $(field %1 pane_width) == 26 && $(field %1 @pi_role) == main ]]
 swap
-[[ $(field %1 pane_width) == 81 && $(field "$second" pane_width) == 32 ]]
+[[ $(field %1 pane_width) == 81 && $(field "$second" pane_width) == 26 ]]
+# Close a promoted worker; synchronously run the close handler as a barrier.
+t select-pane -t "$second"
+swap
+t kill-pane -t "$second"
+t run-shell 'bash #{q:@pi_layout} #{q:socket_path} #{window_id} close'
+[[ $(field %0 pane_height) == 47 && $(field %1 pane_width) == 81 ]]
+for pane in "$first" "$third"; do
+  (( $(field "$pane" pane_top) > $(field %1 pane_bottom) ))
+  [[ $(field "$pane" pane_width) == 40 ]]
+done
 t split-window -dh -t %1
 [[ -z $(field %5 @pi_role) ]]
 echo 'Subagent layout, labels, swaps and ordinary split checks passed.'

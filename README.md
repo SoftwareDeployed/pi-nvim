@@ -58,7 +58,7 @@ Expect pane 0 (`editor`), pane 1 (`pi`, active), and prefix `C-Space`. The check
 
 ## Subagent panes
 
-The first tmux subagent takes the lower 40% of the editor area. Additional workers share that row, leaving the main Pi pane full-height. This uses Bash, `flock` (util-linux) and tmux hooks in the private server, not a modified npm extension.
+The first tmux subagent takes the lower 40% of the right-hand Pi column. Additional workers share that row side by side, leaving Neovim full-height on the left. This uses Bash, `flock` (util-linux) and tmux hooks in the private server, not a modified npm extension.
 
 ```text
 ┌─────────────────────────────┬─────────────────┐
