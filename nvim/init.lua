@@ -9,13 +9,19 @@ vim.opt.runtimepath:prepend(vim.env.PI_NVIM_PLUGIN)
 vim.filetype.add({ extension = { re = 'reason', rei = 'reason', ml = 'ocaml', mli = 'ocaml' },
   filename = { dune = 'dune', ['dune-project'] = 'dune', ['dune-workspace'] = 'dune' } })
 vim.g.mapleader = ' '
-dofile(vim.fs.joinpath(vim.fs.dirname(debug.getinfo(1, 'S').source:sub(2)), 'pi-actions.lua'))
+local profile = vim.fs.dirname(debug.getinfo(1, 'S').source:sub(2))
+dofile(vim.fs.joinpath(profile, 'pi-actions.lua'))
 vim.opt.number = true
 vim.opt.cursorline = true
 vim.opt.signcolumn = 'yes'
 vim.opt.scrolloff = 5
 vim.opt.splitright = true
 vim.opt.splitbelow = true
+-- Soft-wrap long lines in the editor and both sides of Pi review diffs.
+vim.opt.wrap = true
+vim.opt.linebreak = true
+vim.opt.breakindent = true
+vim.opt.diffopt:append('followwrap')
 vim.opt.ignorecase = true
 vim.opt.smartcase = true
 vim.opt.undofile = true
@@ -104,3 +110,4 @@ vim.keymap.set('n', '<leader>=', function() vim.lsp.buf.format({ timeout_ms = 50
   { desc = 'Format current buffer (no automatic save)' })
 vim.lsp.enable({ 'pi_typescript', 'vue_ls', 'ocamllsp', 'intelephense' })
 require('pi-ide').setup({ auto_start = true })
+dofile(vim.fs.joinpath(profile, 'review-focus.lua'))

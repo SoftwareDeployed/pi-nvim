@@ -32,10 +32,24 @@ case ${1:-start} in
   start|--detached)
     mode=${1:-start}
     if (( $# )); then shift; fi
+    fresh=0
     if ! "${mux[@]}" has-session -t '=dev' 2>/dev/null; then
       "${mux[@]}" new-session -d -x 180 -y 48 -s dev -n development -c "$PWD" bash "$self" editor
       "${mux[@]}" split-window -h -l 45% -t dev:0 -c "$PWD" bash "$self" pi "$@"
       "${mux[@]}" select-pane -t dev:0.1
+      fresh=1
+    fi
+    "${mux[@]}" set-option -g @pi_layout "$repo/bin/pi-panes"
+    # Also register the original editor and Pi on first reattach. Don't
+    # relabel any extra shells the user may have opened in the meantime.
+    if [[ -z $("${mux[@]}" show-options -wqv -t dev:0 @pi_main) &&
+          ( $fresh == 1 ||
+            ( $("${mux[@]}" display-message -p -t dev:0.0 '#{pane_current_command}') == nvim &&
+              $("${mux[@]}" display-message -p -t dev:0.1 '#{pane_current_command}') == pi ) ) ]]; then
+      "${mux[@]}" set-option -wF -t dev:0.0 @pi_editor '#{pane_id}'
+      "${mux[@]}" set-option -wF -t dev:0.1 @pi_main '#{pane_id}'
+      "${mux[@]}" set-option -p -t dev:0.0 @pi_role editor
+      "${mux[@]}" set-option -p -t dev:0.1 @pi_role main
     fi
     "${mux[@]}" source-file "$repo/nvim/tmux.conf"
     [[ $mode == --detached ]] && exit 0

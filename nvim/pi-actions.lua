@@ -18,11 +18,13 @@ end
 local function stage(prompt)
   local source = vim.env.TMUX_PANE
   if not source then error('Open the pi-nvim tmux workspace first.', 0) end
+  -- The main process keeps its ID even when a worker takes its position.
+  local main = vim.trim(tmux({ 'show-options', '-wqv', '-t', source, '@pi_main' }))
   local panes = tmux({ 'list-panes', '-t', source, '-F', '#{pane_id} #{pane_current_command} #{pane_in_mode}' })
   local target
   for line in panes:gmatch('[^\n]+') do
     local id, mode = line:match('^(%%%d+) pi (%d+)$')
-    if id and id ~= source then
+    if id and id ~= source and (main == '' or id == main) then
       if target then error('Multiple Pi panes in this window. Keep only one to send a selection.', 0) end
       if mode ~= '0' then error('Exit tmux copy mode in Pi first.', 0) end
       target = id

@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+# Called by the private tmux server. Pane IDs follow processes across swaps.
+set -euo pipefail
+socket=$1 window=$2 action=$3 pane=${4:-}
+t() { tmux -S "$socket" "$@"; }
+option() { t show-options -wqv -t "$window" "@$1"; }
+setwin() { t set-option -w -t "$window" "@$1" "$2"; }
+
+# Simultaneous worker launches can interleave tmux commands.
+exec 9<"$0"
+flock 9
+editor=$(option pi_editor)
+main=$(option pi_main)
+large=$(option pi_promoted)
+[[ -n $editor && -n $main ]] || exit 0
+mapfile -t rows < <(t list-panes -t "$window" -F '#{pane_id} #{@pi_role}')
+declare -A roles=()
+for row in "${rows[@]}"; do roles[${row%% *}]=${row#* }; done
+[[ ${roles[$editor]:-} == editor && ${roles[$main]:-} == main ]] || exit 0
+
+# A promoted worker can finish while the main process is still in the row.
+if [[ -n $large && ${roles[$large]:-} != worker ]]; then
+  large=''
+  setwin pi_promoted ''
+  t move-pane -dfh -l 45% -s "$main" -t "$editor"
+fi
+
+bottom=()
+for row in "${rows[@]}"; do
+  id=${row%% *}
+  if [[ $id != "${large:-$main}" && ( ${roles[$id]} == worker || $id == "$main" ) ]]; then
+    bottom+=("$id")
+  fi
+done
+
+case $action in
+  add)
+    # pi-terminal-mux asks for a detached split returning its stable ID.
+    parent=${5:-}
+    [[ $parent =~ ^%[0-9]+$ && $pane =~ ^%[0-9]+$ && ${6:-} == '#{pane_id}' ]] || exit 0
+    [[ ${roles[$parent]:-} == main || ${roles[$parent]:-} == worker ]] || exit 0
+    [[ -v roles[$pane] && -z ${roles[$pane]} ]] || exit 0
+    t set-option -p -t "$pane" @pi_role worker
+    if (( ! ${#bottom[@]} )); then
+      t move-pane -dv -l 40% -s "$pane" -t "$editor"
+    elif [[ $parent == "${large:-$main}" ]]; then
+      t move-pane -dh -s "$pane" -t "${bottom[-1]}"
+    fi
+    bottom+=("$pane")
+    ;;
+  swap)
+    if [[ -n $large && ( $pane == "$large" || $pane == "$main" || $pane == "$editor" ) ]]; then
+      target=$main
+    elif [[ ${roles[$pane]:-} == worker ]]; then
+      target=$pane
+    elif (( ${#bottom[@]} )); then
+      target=${bottom[0]}
+    else
+      t display-message 'No subagent in this window'
+      exit 0
+    fi
+    t swap-pane -d -s "$target" -t "${large:-$main}"
+    if [[ $target == "$main" ]]; then setwin pi_promoted ''; else setwin pi_promoted "$target"; fi
+    t select-pane -t "$target"
+    exit 0
+    ;;
+  close) ;;
+  *) exit 2 ;;
+esac
+setwin pi_count "${#rows[@]}"
+# select-layout -E may spread the parent split as well. Resize only the row.
+count=${#bottom[@]}
+if (( count > 1 )); then
+  width=$(t display-message -p -t "$editor" '#{pane_width}')
+  for (( i=0; i<count-1; i++ )); do
+    t resize-pane -t "${bottom[i]}" -x "$(( (width + 1) * (i + 1) / count - (width + 1) * i / count - 1 ))"
+  done
+fi

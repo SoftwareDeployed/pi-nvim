@@ -30,11 +30,14 @@ No changes to `~/.tmux.conf` are needed. `bin/pi-nvim` starts a separate server 
 | Keys | Action |
 | --- | --- |
 | Ctrl or Alt + h/j/k/l | Move left/down/up/right |
-| F6 | Cycle panes |
-| F12 then v / s | Split side by side / top and bottom |
-| F12 then H/J/K/L | Resize the active pane |
-| F12 then c | Create a shell window |
-| F12 then d | Detach without stopping the session |
+| Alt+w or Ctrl+Space then w | Cycle panes |
+| Alt+a or Ctrl+Space then a | Swap a subagent into the main Pi position or swap back |
+| Ctrl+Space then v / s | Split side by side / top and bottom |
+| Ctrl+Space then H/J/K/L | Resize the active pane |
+| Ctrl+Space then c | Create a shell window |
+| Ctrl+Space then d | Detach without stopping the session |
+| Ctrl+Space then z | Toggle pane zoom |
+| Ctrl+Space twice | Send Ctrl+Space to the application |
 | Ctrl+w twice | Send Ctrl+w to the application (Ctrl+w is an alternate prefix) |
 
 After completing Neovim setup, run this Bash check from the checkout to verify both panes without touching your normal session:
@@ -51,7 +54,24 @@ After completing Neovim setup, run this Bash check from the checkout to verify b
 )
 ```
 
-Expect pane 0 (`editor`), pane 1 (`pi`, active), and prefix `F12`. The check removes only its temporary server.
+Expect pane 0 (`editor`), pane 1 (`pi`, active), and prefix `C-Space`. The check removes only its temporary server.
+
+## Subagent panes
+
+The first tmux subagent takes the lower 40% of the editor area. Additional workers share that row, leaving the main Pi pane full-height. This uses Bash, `flock` (util-linux) and tmux hooks in the private server, not a modified npm extension.
+
+```text
+┌─────────────────────────────┬─────────────────┐
+│ NVIM                        │ MAIN PI         │
+│                             │                 │
+├──────────────┬──────────────┤                 │
+│ SUBAGENT %2  │ SUBAGENT %3  │                 │
+└──────────────┴──────────────┴─────────────────┘
+```
+
+Orange **SUBAGENT** headers show stable tmux pane IDs. The cyan **MAIN PI** and green **NVIM** headers follow their processes. Focus a worker with the mouse, Alt+w or Alt+hjkl, then press `Alt+a` to give it the large position. Repeat there to restore the main Pi, or use the same shortcut from another worker to promote that one instead. If a promoted worker exits, the main pane returns automatically. With no worker selected, `Alt+a` promotes the first worker or restores an existing swap. `Ctrl+Space z` toggles full-window zoom.
+
+The placement hook recognizes the detached, pane-ID-returning split used by `pi-terminal-mux`. Normal interactive splits are not tagged. Reattach via `pi-nvim` to refresh tmux bindings in an existing workspace. New subagents use the layout; existing unmarked panes are left alone. Run `bash tests/panes.sh` to test on a temporary server without starting a model.
 
 ## Neovim setup
 
@@ -73,7 +93,8 @@ git -C "$base/reason" checkout --detach c11a2940f8f3e3915e472c366fe460b0fe008bac
 Enable the matching Pi extension in your regular Pi configuration if not already installed. `npm ci` in this checkout alone does not register it with Pi.
 
 ```bash
-pi install npm:@ldelossa/pi-ide@0.6.3
+npm ci
+pi install "$PWD/node_modules/@ldelossa/pi-ide"
 ```
 
 ### Optional language servers
@@ -98,6 +119,41 @@ bin/pi-nvim editor --headless '+lua print(vim.fn.exists(":PiStatus"),vim.fn.exis
 
 Then run `bin/pi-nvim` in a terminal outside tmux, switch to Neovim with Alt+h and run `:PiStatus` to inspect the IDE connection.
 
+## Reviewing changes
+
+Each incoming proposal opens its own tab. If you are reviewing a diff, another proposal opens in the background without moving your cursor or replacing the draft. A message names the incoming file. The first proposal still opens in front when you're not already in a review.
+
+| Normal mode | Action |
+| --- | --- |
+| `]c` / `[c` | Next / previous diff hunk in this file |
+| `gt` / `gT` | Next / previous tab (including review tabs) |
+| `:w` in the proposed pane | Accept the whole current draft, including your edits |
+| `:q` in a review pane | Discard the proposal (use `:q!` only if intentionally dropping unsaved edits) |
+
+### Testing a local Pi IDE fork
+
+For a local [SoftwareDeployed/pi-ide](https://github.com/SoftwareDeployed/pi-ide) checkout alongside this repo, install its dependencies and link it instead of the pinned fork archive:
+
+```bash
+(cd ../pi-ide && npm ci)
+npm install --no-save --package-lock=false --install-links=false --legacy-peer-deps ../pi-ide
+realpath node_modules/@ldelossa/pi-ide/index.ts
+```
+
+Use the absolute `node_modules/@ldelossa/pi-ide/index.ts` path from this checkout in Pi's `extensions` list instead of a second globally installed Pi IDE. The worker extension imports that same package. Finish pending reviews, then `/reload` in Pi. Running `npm ci` in pi-nvim restores the pinned fork build; repeat the link command to use the fork again. This does not modify Helix.
+
+### Repeated review locks
+
+To stop Pi from repeatedly trying to edit an already accepted or closed review, add the absolute path of `review-guard.ts` alongside Pi IDE in your main Pi `settings.json` → `extensions`. Run `/reload` when all reviews are resolved. The first IDE lock error is visible to Pi; another `edit` or `write` to the same path is blocked with a termination request. A new user message clears the guard; automatic nudges do not. Other files and reads remain available. Run `node --test tests/review-guard.mjs` with Node 24 to verify.
+
+### Subagent reviews
+
+Interactive subagents skip normal extension discovery. Run `npm ci` in this checkout, then use `/config:subagent extensions` to add the **absolute path** of `subagent-review.ts` to the child extension list. Keep any other selected extensions, but do not load a second copy of Pi IDE in the worker. The setting affects newly launched workers. Alternatively add the path to `subagentExtensions` in `~/.pi/agent/extensions/pi-interactive-subagents/config.json`.
+
+In a pi-nvim workspace the worker stages `edit` and `write` through the pinned Pi IDE package. Finish or discard its reviews before the worker exits: Neovim closes abandoned proposals when a client disconnects. The completion tools wait for outstanding decisions. Outside a workspace with `PI_IDE_LOCK_DIR`, the extension is inactive. Shell commands and external tools are not converted to proposals. This cannot recover changes already written by older workers.
+
+Run `node --test tests/subagent-review.mjs` with Neovim on PATH. Set `PI_SDK` to Pi's installed `@earendil-works/pi-coding-agent` package directory if it isn't under `~/.local/lib/node_modules`.
+
 ## Pi Actions in Neovim
 
 Start with an empty Pi input. In Neovim select code with `v`, `V` or `Ctrl+v`, then press `Space a`. Choose a shortcut or use `j`/`k` and Enter. Press `q` or Esc to cancel.
@@ -113,7 +169,7 @@ Start with an empty Pi input. In Neovim select code with `v`, `V` or `Ctrl+v`, t
 | `o` | Suggest performance improvements |
 | `c` | Type a custom prompt |
 
-The menu pastes the instruction, file path, line range and selected text (including unsaved edits) into the single Pi pane in this tmux window. It focuses Pi but **does not submit**. Review the prompt and press Enter in Pi to send. Existing input is not cleared; the paste goes at the current cursor. For walkthroughs, check `:PiStatus` and connect with `/ide` in Pi if needed.
+The menu pastes the instruction, file path, line range and selected text (including unsaved edits) into the original main Pi pane even when a subagent has taken its position. It focuses Pi but **does not submit**. Review the prompt and press Enter in Pi to send. Existing input is not cleared; the paste goes at the current cursor. For walkthroughs, check `:PiStatus` and connect with `/ide` in Pi if needed.
 
 ## Manual setup and usage
 
@@ -126,4 +182,4 @@ In Paseo → Host settings → Terminal profiles, edit **Pi**:
 
 Paseo launches the command directly without a Bash function. An optional prompt is passed to Pi when creating a new session. Each Paseo terminal gets a separate tmux server to keep its directory and activity hooks isolated. Outside Paseo the default server is `pi-nvim`. Set `PI_NVIM_SESSION` to override the name.
 
-New sessions focus Pi. Use Alt+h/l to switch panes and F12 then d to detach. Run `pi` again in the same Bash terminal to reattach.
+New sessions focus Pi. Use Alt+h/l to switch panes and Ctrl+Space then d to detach. Run `pi` again in the same Bash terminal to reattach.

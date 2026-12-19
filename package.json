@@ -7,6 +7,6 @@
   "type": "module",
   "private": true,
   "dependencies": {
-    "@ldelossa/pi-ide": "0.6.3"
+    "@ldelossa/pi-ide": "https://codeload.github.com/SoftwareDeployed/pi-ide/tar.gz/7045c9753c3c52d2f677f405fa86902c73cc7fdc"
   }
 }
