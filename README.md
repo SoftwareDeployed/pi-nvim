@@ -152,6 +152,14 @@ Interactive subagents skip normal extension discovery. Run `npm ci` in this chec
 
 In a pi-nvim workspace the worker stages `edit` and `write` through the pinned Pi IDE package. Finish or discard its reviews before the worker exits: Neovim closes abandoned proposals when a client disconnects. The completion tools wait for outstanding decisions. Outside a workspace with `PI_IDE_LOCK_DIR`, the extension is inactive. Shell commands and external tools are not converted to proposals. This cannot recover changes already written by older workers.
 
+#### Paseo worktrees
+
+Workers use the Neovim lock directory inherited from their **own terminal**. An exact workspace wins, then an enclosing workspace. Otherwise the worker and editor must be registered Git worktrees with the same canonical Git common directory. The worktrees need not be adjacent. A second clone, a similar directory name or another terminal's editor does not count. Ambiguous matches block editing instead of picking an arbitrary window.
+
+Start the worker in its own checkout; relative paths resolve there. The diff winbar shows the destination worktree, branch and file, including for new files. Reopen the editor profile to pick up winbar changes; newly launched workers load the discovery code immediately.
+
+If discovery fails, check `:PiStatus` in the originating terminal and compare `git rev-parse --path-format=absolute --git-common-dir` and `git worktree list` in both checkouts. A new edit triggers discovery again after late startup or a disconnect. Interrupted drafts are not resent or saved automatically. Check the affected files before proceeding.
+
 Run `node --test tests/subagent-review.mjs` with Neovim on PATH. Set `PI_SDK` to Pi's installed `@earendil-works/pi-coding-agent` package directory if it isn't under `~/.local/lib/node_modules`.
 
 ## Pi Actions in Neovim
