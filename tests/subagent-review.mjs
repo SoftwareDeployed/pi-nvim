@@ -40,8 +40,12 @@ async function startEditor(t, cwd, name = 'nvim') {
 }
 
 async function worker(t, cwd) {
-  const { extensions: [ext], errors } = await loadExtensions([resolve('subagent-review.ts')], cwd);
+  const { extensions: [ext], errors, runtime } = await loadExtensions([resolve('subagent-review.ts')], cwd);
   assert.deepEqual(errors, []);
+  runtime.getActiveTools = () => ['codemode', 'read', 'edit', 'write'];
+  runtime.getAllTools = () => [];
+  runtime.getPendingNamespaces = () => [];
+  runtime.getSettings = () => ({});
   const notices = [];
   const ctx = { cwd, ui: { notify: message => notices.push(message) }, sessionManager: { getBranch: () => [] } };
   const hook = (name, event = {}) => ext.handlers.get(name)[0](event, ctx);
@@ -49,7 +53,7 @@ async function worker(t, cwd) {
   assert.ok((await hook('tool_call', { toolName: 'write' })).block);
   await hook('session_start');
   t.after(() => hook('session_shutdown'));
-  return { hook, run, notices };
+  return { hook, run, notices, ext, runtime };
 }
 
 test('a worker cannot finish before Neovim accepts or rejects its change', { timeout: 15000 }, async t => {
@@ -88,16 +92,41 @@ test('a worker cannot finish before Neovim accepts or rejects its change', { tim
   assert.equal(readFileSync(path, 'utf8'), 'edited draft\n');
 });
 
+test('workers register codemode and recommend it only when active', async t => {
+  const { ext, runtime } = await worker(t, workspace(t));
+  assert.ok(ext.tools.has('codemode'));
+  const prompt = async () => {
+    const event = { systemPrompt: 'original', systemPromptOptions: { sections: {} } };
+    for (const handler of ext.handlers.get('before_agent_start')) {
+      const result = await handler(event, {});
+      if (result?.systemPrompt) event.systemPrompt = result.systemPrompt;
+    }
+    return event.systemPrompt;
+  };
+  assert.match(await prompt(), /^original\s+Prefer codemode.*\s+Use edit or write/);
+  runtime.getActiveTools = () => ['read'];
+  assert.match(await prompt(), /^original\s+Use edit or write/);
+});
+
 test('workers reject direct shell edits but allow inspection and tests', async t => {
   const cwd = workspace(t);
   const { hook } = await worker(t, cwd);
-  const { systemPrompt } = await hook('before_agent_start', { systemPrompt: 'original' });
-  assert.match(systemPrompt, /^original\s+Use edit or write/);
+
   const bash = command => hook('tool_call', { toolName: 'bash', input: { command } });
   for (const command of [
     "cat > tests/Feature.php <<'E'\ncontent\nE", "git status && sed -i 's/a/b/' app.php",
     'echo x >> "a file"', 'echo x | tee -a app.php', 'true\napply_patch < patch.diff',
     'cp /tmp/new app.php', 'rm app.php', `echo x > ${cwd}/source`,
+    `python3 - <<'E'
+p='tests/Feature.php'; s=open(p).read()
+new='''public function test_case() {
+    $this->assertTrue(true);
+}'''
+open(p,'w').write(s + new)
+E`,
+    `cd src && python3 <<PY\nPath('app.php').write_text(data)\nPY`,
+    `python - <<-"END"\n\twith open(p, mode="r+") as f: f.write(data)\n\tEND`,
+    `python3 <<PY\nprint(1)\nPY\nsed -i 's/x/y/' app.php`,
     `python3 -c 'Path("app.php").write_text("x")'`, `node -e 'fs.writeFileSync("app.php", "x")'`,
   ]) {
     const result = await bash(command);
@@ -105,6 +134,7 @@ test('workers reject direct shell edits but allow inspection and tests', async t
     assert.match(result.reason, /edit or write/);
   }
   for (const command of [
+    `python3 - <<'E'\ns=open('app.php').read()\nprint(len(s) > 0)\nE\ngit status`,
     'git diff --stat && npm test 2>&1 | tail', 'rg "x > y" src', "sed -n '1,5p' app.php",
     'node --test >/dev/null 2>&1', 'echo ok > /tmp/pi-review-test.log', 'git status',
   ]) assert.equal(await bash(command), undefined, command);

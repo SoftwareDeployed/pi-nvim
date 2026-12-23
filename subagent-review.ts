@@ -1,11 +1,33 @@
 // Explicit child extension: pi-interactive-subagents disables normal discovery.
-import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
+import { createCodemodeExtension, type ExtensionAPI, type ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { resolve, sep } from 'node:path';
 import { IdeClient } from './node_modules/@ldelossa/pi-ide/client.ts';
 import { reviewWorkspace } from './review-workspace.ts';
 import { Reviews, registerReviewTools } from './node_modules/@ldelossa/pi-ide/reviews.ts';
 
 const reviewRule = 'Use edit or write for project file changes so Neovim can review them. Never bypass review with shell writes, scripts or patch commands. Use Bash for inspection and tests. Wait for review before reporting completion.';
+
+function scriptWrites(source: string) {
+  return /\b(?:write_text|write_bytes|writeFile(?:Sync)?|appendFile(?:Sync)?|File\.write)\s*\(|\bopen\s*\([^,]+,\s*(?:mode\s*=\s*)?['"](?:[wax+]|r[b t]*\+)/.test(source);
+}
+
+// A heredoc body is interpreter input, not a sequence of shell commands.
+// Inspect it before shell tokenization splits on newlines or embedded quotes.
+function inspectScripts(command: string) {
+  const lines = command.split(/\r?\n/);
+  const shell: string[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const header = lines[i];
+    shell.push(header);
+    const doc = /(?:^|[\s;&|/(])(?:python[\d.]*|node|ruby)\b[^\n]*?<<(-?)\s*(['"]?)(\w+)\2(?=\s|[;&|<>]|$)/.exec(header);
+    if (!doc) continue;
+    const [, stripTabs, , delimiter] = doc;
+    const start = i + 1;
+    while (++i < lines.length && (stripTabs ? lines[i].replace(/^\t+/, '') : lines[i]) !== delimiter) {}
+    if (scriptWrites(lines.slice(start, i).join('\n'))) return { blocked: true as const };
+  }
+  return { blocked: false as const, shell: shell.join('\n') };
+}
 
 // Catch common accidental bypasses, not arbitrary shell programs. Keep quoted
 // search patterns intact, and inspect the whole batch before any command runs.
@@ -16,7 +38,9 @@ function directWrite(command: string, cwd: string) {
     const target = resolve(path);
     return target.startsWith('/tmp/') && !target.startsWith(resolve(cwd) + sep);
   };
-  const tokens = command.replace(/\\\r?\n/g, '').match(/(?:'[^']*'|"(?:\\.|[^"\\])*"|\\.|[^\s'"\\;&|<>])+|[^ \t\r]/g) ?? [];
+  const scripts = inspectScripts(command);
+  if (scripts.blocked) return true;
+  const tokens = scripts.shell.replace(/\\\r?\n/g, '').match(/(?:'[^']*'|"(?:\\.|[^"\\])*"|\\.|[^\s'"\\;&|<>])+|[^ \t\r]/g) ?? [];
   let words: string[] = [];
   const mutates = () => {
     const [exe, ...args] = words;
@@ -29,7 +53,7 @@ function directWrite(command: string, cwd: string) {
       return (name === 'cp' ? paths.slice(-1) : paths).some(a => !scratch(a));
     }
     if (/^(?:python[\d.]*|node|ruby)$/.test(name ?? '')) {
-      return /\b(?:write_text|write_bytes|writeFile(?:Sync)?|appendFile(?:Sync)?|File\.write)\s*\(|\bopen\s*\([^,]+,\s*(?:mode\s*=\s*)?['"][wax+]/.test(args.join(' '));
+      return scriptWrites(args.join(' '));
     }
     return false;
   };
@@ -54,7 +78,20 @@ function directWrite(command: string, cwd: string) {
 }
 
 export default function subagentReview(pi: ExtensionAPI) {
-  if (!process.env.PI_SUBAGENT_ID || !process.env.PI_IDE_LOCK_DIR) return;
+  if (!process.env.PI_SUBAGENT_ID) return;
+
+  // The worker launcher uses --no-extensions and accepts only filesystem paths.
+  // Restore Pi's built-in factory; respect defaultTools and child allowlists.
+  createCodemodeExtension()(pi);
+  pi.on('before_agent_start', event => {
+    const rules = [];
+    if (pi.getActiveTools().includes('codemode')) {
+      rules.push('Prefer codemode to batch independent tool calls with Promise.allSettled, chain calls, or filter large results. Use tools.edit and tools.write for file changes, never shell scripts.');
+    }
+    if (process.env.PI_IDE_LOCK_DIR) rules.push(reviewRule);
+    if (rules.length) return { systemPrompt: [event.systemPrompt, ...rules].join('\n\n') };
+  });
+  if (!process.env.PI_IDE_LOCK_DIR) return;
 
   let client: IdeClient | undefined;
   let problem: string | undefined;
@@ -134,8 +171,6 @@ export default function subagentReview(pi: ExtensionAPI) {
       role: 'custom' as const, customType: 'pi-ide.editor-context', content, display: false, timestamp: Date.now(),
     }] };
   });
-
-  pi.on('before_agent_start', event => ({ systemPrompt: `${event.systemPrompt}\n\n${reviewRule}` }));
 
   pi.on('tool_call', async (event, ctx) => {
     if (event.toolName === 'bash' && typeof event.input?.command === 'string' && directWrite(event.input.command, ctx.cwd)) {
