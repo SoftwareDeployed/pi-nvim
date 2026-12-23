@@ -88,6 +88,28 @@ test('a worker cannot finish before Neovim accepts or rejects its change', { tim
   assert.equal(readFileSync(path, 'utf8'), 'edited draft\n');
 });
 
+test('workers reject direct shell edits but allow inspection and tests', async t => {
+  const cwd = workspace(t);
+  const { hook } = await worker(t, cwd);
+  const { systemPrompt } = await hook('before_agent_start', { systemPrompt: 'original' });
+  assert.match(systemPrompt, /^original\s+Use edit or write/);
+  const bash = command => hook('tool_call', { toolName: 'bash', input: { command } });
+  for (const command of [
+    "cat > tests/Feature.php <<'E'\ncontent\nE", "git status && sed -i 's/a/b/' app.php",
+    'echo x >> "a file"', 'echo x | tee -a app.php', 'true\napply_patch < patch.diff',
+    'cp /tmp/new app.php', 'rm app.php', `echo x > ${cwd}/source`,
+    `python3 -c 'Path("app.php").write_text("x")'`, `node -e 'fs.writeFileSync("app.php", "x")'`,
+  ]) {
+    const result = await bash(command);
+    assert.equal(result?.block, true, command);
+    assert.match(result.reason, /edit or write/);
+  }
+  for (const command of [
+    'git diff --stat && npm test 2>&1 | tail', 'rg "x > y" src', "sed -n '1,5p' app.php",
+    'node --test >/dev/null 2>&1', 'echo ok > /tmp/pi-review-test.log', 'git status',
+  ]) assert.equal(await bash(command), undefined, command);
+});
+
 function checkouts(t) {
   const tmp = workspace(t);
   const root = join(tmp, 'project');

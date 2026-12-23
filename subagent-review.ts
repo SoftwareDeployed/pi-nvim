@@ -1,8 +1,57 @@
 // Explicit child extension: pi-interactive-subagents disables normal discovery.
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
+import { resolve, sep } from 'node:path';
 import { IdeClient } from './node_modules/@ldelossa/pi-ide/client.ts';
 import { reviewWorkspace } from './review-workspace.ts';
 import { Reviews, registerReviewTools } from './node_modules/@ldelossa/pi-ide/reviews.ts';
+
+const reviewRule = 'Use edit or write for project file changes so Neovim can review them. Never bypass review with shell writes, scripts or patch commands. Use Bash for inspection and tests. Wait for review before reporting completion.';
+
+// Catch common accidental bypasses, not arbitrary shell programs. Keep quoted
+// search patterns intact, and inspect the whole batch before any command runs.
+function directWrite(command: string, cwd: string) {
+  const scratch = (path: string) => {
+    if (path === '/dev/null' || path === '/dev/stderr' || path === '/dev/stdout') return true;
+    if (!path.startsWith('/tmp/') || /[$`]/.test(path)) return false;
+    const target = resolve(path);
+    return target.startsWith('/tmp/') && !target.startsWith(resolve(cwd) + sep);
+  };
+  const tokens = command.replace(/\\\r?\n/g, '').match(/(?:'[^']*'|"(?:\\.|[^"\\])*"|\\.|[^\s'"\\;&|<>])+|[^ \t\r]/g) ?? [];
+  let words: string[] = [];
+  const mutates = () => {
+    const [exe, ...args] = words;
+    const name = exe?.split('/').pop();
+    if (name === 'apply_patch' || name === 'patch') return true;
+    if (name === 'sed' || name === 'perl') return args.some(a => /^-[a-zA-Z]*i|^--in-place(?:=|$)/.test(a));
+    if (name === 'tee') return args.some(a => !a.startsWith('-') && !scratch(a));
+    if (name === 'cp' || name === 'mv' || name === 'rm' || name === 'touch') {
+      const paths = args.filter(a => !a.startsWith('-'));
+      return (name === 'cp' ? paths.slice(-1) : paths).some(a => !scratch(a));
+    }
+    if (/^(?:python[\d.]*|node|ruby)$/.test(name ?? '')) {
+      return /\b(?:write_text|write_bytes|writeFile(?:Sync)?|appendFile(?:Sync)?|File\.write)\s*\(|\bopen\s*\([^,]+,\s*(?:mode\s*=\s*)?['"][wax+]/.test(args.join(' '));
+    }
+    return false;
+  };
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i];
+    if (token === '>') {
+      if (tokens[i + 1] === '>' || tokens[i + 1] === '|') i++;
+      if (tokens[i + 1] === '&' && /^\d+$/.test(tokens[i + 2])) { i += 2; continue; }
+      if (!scratch((tokens[++i] ?? '').replace(/^(['"])(.*)\1$/, '$2'))) return true;
+    } else if (/^[;&|\n]$/.test(token)) {
+      if (mutates()) return true;
+      words = [];
+    } else if (token.startsWith('#')) {
+      while (i + 1 < tokens.length && tokens[i + 1] !== '\n') i++;
+    } else {
+      const word = token.replace(/^(['"])([\s\S]*)\1$/, '$2');
+      if (!words.length && /^(?:\w+=|(?:env|command|sudo)$)/.test(word)) continue;
+      words.push(word);
+    }
+  }
+  return mutates();
+}
 
 export default function subagentReview(pi: ExtensionAPI) {
   if (!process.env.PI_SUBAGENT_ID || !process.env.PI_IDE_LOCK_DIR) return;
@@ -86,7 +135,12 @@ export default function subagentReview(pi: ExtensionAPI) {
     }] };
   });
 
+  pi.on('before_agent_start', event => ({ systemPrompt: `${event.systemPrompt}\n\n${reviewRule}` }));
+
   pi.on('tool_call', async (event, ctx) => {
+    if (event.toolName === 'bash' && typeof event.input?.command === 'string' && directWrite(event.input.command, ctx.cwd)) {
+      return { block: true, reason: `Shell write blocked before execution. ${reviewRule}` };
+    }
     if (event.toolName === 'edit' || event.toolName === 'write') {
       await ensureConnected(ctx);
       if (!client?.isConnected()) return { block: true, reason: blocked() };
