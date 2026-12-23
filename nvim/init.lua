@@ -26,6 +26,12 @@ vim.opt.ignorecase = true
 vim.opt.smartcase = true
 vim.opt.undofile = true
 vim.opt.mouse = 'a'
+if vim.env.TMUX then
+  -- Use tmux's clipboard bridge for explicit copies. Keep p and deletes local.
+  vim.g.clipboard = 'tmux'
+  vim.keymap.set({ 'n', 'x' }, '<leader>y', '"+y', { desc = 'Copy via tmux to local clipboard' })
+  vim.keymap.set('n', '<leader>Y', '"+yy', { desc = 'Copy line to local clipboard' })
+end
 vim.opt.termguicolors = true
 vim.cmd.colorscheme('habamax')
 vim.diagnostic.config({ severity_sort = true, virtual_text = true })
